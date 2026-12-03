@@ -13,10 +13,10 @@ This project implements a complete big data pipeline for analysing football data
 
 The data lake is organised into three zones on HDFS:
 - **Raw:** Original JSON files as ingested.
-- **Transformed:** Flattened and cleaned Parquet files.
+- **Transformed:** Flattened Parquet files prepared once and reused by every batch query.
 - **Curated:** Results of analytical queries stored in MongoDB for fast access.
 
-Batch processing (10 complex queries using window functions) and stream processing (5 transformations with joins and windowing) are implemented in Apache Spark. Apache Airflow orchestrates the batch jobs (daily) and the streaming pipeline (continuous). Results are visualised in Metabase.
+Batch processing (10 complex queries using window functions) reads the persistent transformed Parquet data instead of parsing raw JSON on every run. Stream processing (5 transformations with joins and windowing) is implemented in Apache Spark. Apache Airflow orchestrates the batch jobs and streaming pipeline. Results are visualised in Metabase.
 
 ## 🏛️ Architecture
 
@@ -66,8 +66,10 @@ Batch processing (10 complex queries using window functions) and stream processi
 ### Steps
 
 1. Clone this repository.
-2. Place StatsBomb JSON files into HDFS:
+2. Ensure the StatsBomb JSON files are in `data/data/` (`events/`, `matches/`, `lineups/`, and `competitions.json`), then start the stack:
    ```bash
-   docker cp <path_to_statsbomb> namenode:/tmp/
-   docker exec namenode hdfs dfs -mkdir -p /raw/statsbomb
-   docker exec namenode hdfs dfs -put /tmp/statsbomb/* /raw/statsbomb/
+   docker compose up --build
+   ```
+   Compose starts the services and builds the Airflow image if needed. The `statsbomb-loader` service uploads the source data to HDFS once. Airflow then automatically prepares the Parquet datasets under `/transformed/statsbomb`; this initial preparation can take a while. Wait for the `prepare_statsbomb_batch_lake` DAG to succeed in Airflow at `http://localhost:8282` before triggering any batch query DAGs.
+
+   The loader checks the HDFS file counts against the local datasets before uploading and skips files that are already present; readiness markers let both stages skip repeat work. To reload changed source files, remove `/raw/statsbomb/_RAW_READY` and `/transformed/statsbomb/_READY` in HDFS, restart the `statsbomb-loader` service, and trigger the preparation DAG again in Airflow.

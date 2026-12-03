@@ -14,6 +14,28 @@ services:
       - CLUSTER_NAME=test
     env_file:
       - ./hadoop/hadoop.env
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get 2>&1 | grep -q 'Safe mode is OFF'"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    networks:
+      - ftb_network
+
+  statsbomb-loader:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: statsbomb-loader
+    entrypoint: ["/bin/bash", "/usr/local/bin/load_statsbomb.sh"]
+    volumes:
+      - ./data/data:/statsbomb-data:ro
+      - ./hadoop/load_statsbomb.sh:/usr/local/bin/load_statsbomb.sh:ro
+    depends_on:
+      namenode:
+        condition: service_healthy
+    env_file:
+      - ./hadoop/hadoop.env
+    restart: "no"
     networks:
       - ftb_network
 
@@ -124,8 +146,11 @@ services:
       - mongodb
     ports:
       - "8083:8081"
+    environment:
+      ME_CONFIG_MONGODB_SERVER: mongodb
+      ME_CONFIG_MONGODB_PORT: "27017"
     env_file:
-      - ./mongo/mongo.env    
+      - ./mongo/mongo.env
     networks:
       - ftb_network
 
@@ -204,6 +229,7 @@ services:
 
   airflow:
     image: docker-airflow:latest
+    build: ./airflow
     container_name: airflow
     user: root
     depends_on:
@@ -213,6 +239,8 @@ services:
       - LOAD_EX=n
       - EXECUTOR=Local
       - FERNET_KEY=wKU4DB8b8jfpqIqcTSGSyR6dWtCtF16PUVAOlviItYw=
+      - AIRFLOW_HOME=/usr/local/airflow
+      - AIRFLOW__CORE__DAGS_FOLDER=/usr/local/airflow/dags
       - CORE_CONF_fs_defaultFS=hdfs://namenode:9000
       - JAVA_HOME=/opt/java-8
       - PATH=/opt/java-8/bin:$PATH
@@ -222,7 +250,7 @@ services:
         max-file: "3"
     volumes:
       - ./airflow/:/opt/airflow/
-      - ./airflow/dags:/root/airflow/dags # DAG folder
+      - ./airflow/dags:/usr/local/airflow/dags
       - ./spark/jobs:/home/scripts # Spark Scripts (Must be the same path in airflow and Spark Cluster)
       - ./spark/resources:/usr/local/spark/resources # Resources folder (Must be the same path in airflow and Spark Cluster)
       - ./spark/utils:/home/utils

@@ -58,13 +58,14 @@ RUN git clone https://github.com/abseil/abseil-cpp.git /tmp/abseil-cpp && \
 ENV TERM linux
 
 # Airflow
-ARG AIRFLOW_VERSION=2.2
+ARG AIRFLOW_VERSION=2.7.1
 ARG AIRFLOW_HOME=/usr/local/airflow
 ARG AIRFLOW_DEPS=""
 ARG PYTHON_DEPS=""
 ARG SPARK_VERSION="3.0.1"
 ARG HADOOP_VERSION="2.7"
 ENV AIRFLOW_GPL_UNIDECODE yes
+ENV AIRFLOW_HOME=${AIRFLOW_HOME}
 
 # Define en_US.
 ENV LANGUAGE en_US.UTF-8
@@ -108,15 +109,10 @@ RUN set -ex \
     && useradd -ms /bin/bash -d ${AIRFLOW_HOME} airflow \
     && pip install --upgrade pip \
     && pip install -U pip setuptools wheel \
-    && pip install pytz \
-    #
-    && pip install numpy \
-    #
-    && pip install pyOpenSSL \
-    && pip install ndg-httpsclient \
-    && pip install pyasn1 \
-    && pip install --no-cache-dir -r requirements.txt \
-    && pip install 'redis>=2.10.5,<3' \
+    && pip install --no-cache-dir \
+        --constraint https://raw.githubusercontent.com/apache/airflow/constraints-2.7.1/constraints-3.10.txt \
+        -r requirements.txt \
+    && pip install --no-cache-dir --no-deps pyspark==3.0.1 py4j==0.10.9 \
     && if [ -n "${PYTHON_DEPS}" ]; then pip install ${PYTHON_DEPS}; fi \
     && apt-get purge --auto-remove -yqq $buildDeps \
     && apt-get autoremove -yqq --purge \
@@ -150,7 +146,7 @@ RUN export PATH=$JAVA_HOME/bin:$PATH
 ###############################
 
 COPY entrypoint.sh /entrypoint.sh
-COPY config/airflow.cfg ${AIRFLOW_HOME}/airflow/airflow.cfg
+COPY config/airflow.cfg ${AIRFLOW_HOME}/airflow.cfg
 
 ###############################
 ## SPARK files and variables  

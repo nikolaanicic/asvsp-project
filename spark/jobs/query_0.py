@@ -2,9 +2,7 @@
 import os
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, row_number
-from pyspark.sql.window import Window
-import flatten_utils
+import batch_lake
 
 
 MONGO_URI = os.environ['MONGO_URI']
@@ -18,10 +16,7 @@ spark = SparkSession.builder \
     .config("spark.mongodb.collection", MONGO_COLLECTION) \
     .getOrCreate()
 
-# Read and flatten data
-events_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/events/*.json", multiLine=True)
-events_flat = flatten_utils.base_events(events_df)
-events_flat.createOrReplaceTempView("events")
+batch_lake.read_events(spark).createOrReplaceTempView("events")
 
 # Query
 result = spark.sql("""

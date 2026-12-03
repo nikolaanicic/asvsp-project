@@ -3,8 +3,8 @@ import os
 
 from pyspark.sql import SparkSession
 from pyspark.sql.window import Window
-from pyspark.sql.functions import col, percent_rank, input_file_name, regexp_extract
-import flatten_utils
+from pyspark.sql.functions import col, percent_rank
+import batch_lake
 
 MONGO_URI = os.environ['MONGO_URI']
 MONGO_DATABASE = "statsbomb"
@@ -18,18 +18,9 @@ spark = SparkSession.builder \
     .config("spark.mongodb.collection", MONGO_COLLECTION) \
     .getOrCreate()
 
-events_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/events/*.json", multiLine=True)
-events_df = events_df.withColumn("match_id", regexp_extract(input_file_name(), r"(\d+)\.json$", 1))
-matches_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/matches/*/*.json", multiLine=True)
-competitions_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/competitions.json", multiLine=True)
-
-events_flat = flatten_utils.events_with_match_id(events_df)
-matches_flat = flatten_utils.flatten_matches(matches_df)
-competitions_flat = flatten_utils.flatten_competitions(competitions_df)
-
-events_flat.createOrReplaceTempView("events")
-matches_flat.createOrReplaceTempView("matches")
-competitions_flat.createOrReplaceTempView("competitions")
+batch_lake.read_events(spark).createOrReplaceTempView("events")
+batch_lake.read_matches(spark).createOrReplaceTempView("matches")
+batch_lake.read_competitions(spark).createOrReplaceTempView("competitions")
 
 conversion = spark.sql("""
     SELECT 

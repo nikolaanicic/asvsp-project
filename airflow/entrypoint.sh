@@ -15,6 +15,7 @@ export POSTGRES_DB="airflow"
 # Defaults and back-compat
 : "${AIRFLOW__CORE__FERNET_KEY:=${FERNET_KEY:=$(python -c "from cryptography.fernet import Fernet; FERNET_KEY = Fernet.generate_key().decode(); print(FERNET_KEY)")}}"
 : "${AIRFLOW__CORE__EXECUTOR:=${EXECUTOR:-Sequential}Executor}"
+: "${AIRFLOW__WEBSERVER__SECRET_KEY:=$(python -c 'import secrets; print(secrets.token_hex(30))')}"
 #: "${AIRFLOW_CONN_POSTGRES_TEST:=${CONN_POSTGRES_TEST}}"
 
 echo "***********Exporting variables***************"
@@ -27,6 +28,7 @@ export \
   AIRFLOW__CORE__FERNET_KEY \
   AIRFLOW__CORE__LOAD_EXAMPLES \
   AIRFLOW__CORE__SQL_ALCHEMY_CONN \
+  AIRFLOW__WEBSERVER__SECRET_KEY \
  # AIRFLOW_CONN_POSTGRES_TEST \
 
 echo "***********Finish Exporting variables***************"

@@ -2,8 +2,8 @@
 import os
 
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import avg, col, lit, input_file_name, regexp_extract
-import flatten_utils
+from pyspark.sql.functions import avg, col
+import batch_lake
 
 
 MONGO_URI = os.environ['MONGO_URI']
@@ -17,12 +17,8 @@ spark = SparkSession.builder \
     .config("spark.mongodb.collection", MONGO_COLLECTION) \
     .getOrCreate()
 
-events_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/events/*.json", multiLine=True)
-events_df = events_df.withColumn("match_id", regexp_extract(input_file_name(), r"(\d+)\.json$", 1))
-
-events_flat = flatten_utils.events_with_match_id(events_df)
-matches_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/matches/*/*.json", multiLine=True)
-matches_flat = flatten_utils.flatten_matches(matches_df)
+events_flat = batch_lake.read_events(spark)
+matches_flat = batch_lake.read_matches(spark)
 
 events_with_matches = events_flat.join(
     matches_flat,

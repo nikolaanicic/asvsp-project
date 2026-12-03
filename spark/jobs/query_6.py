@@ -3,8 +3,8 @@ import os
 
 from pyspark.sql import SparkSession
 from pyspark.sql.window import Window
-from pyspark.sql.functions import avg, input_file_name, regexp_extract
-import flatten_utils
+from pyspark.sql.functions import avg
+import batch_lake
 
 
 MONGO_URI = os.environ['MONGO_URI']
@@ -19,15 +19,8 @@ spark = SparkSession.builder \
     .config("spark.mongodb.collection", MONGO_COLLECTION) \
     .getOrCreate()
 
-events_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/events/*.json", multiLine=True)
-events_df = events_df.withColumn("match_id", regexp_extract(input_file_name(), r"(\d+)\.json$", 1))
-matches_df = spark.read.json("hdfs://namenode:9000/raw/statsbomb/matches/*/*.json", multiLine=True)
-
-events_flat = flatten_utils.events_with_match_id(events_df)
-matches_flat = flatten_utils.flatten_matches(matches_df)
-
-events_flat.createOrReplaceTempView("events")
-matches_flat.createOrReplaceTempView("matches")
+batch_lake.read_events(spark).createOrReplaceTempView("events")
+batch_lake.read_matches(spark).createOrReplaceTempView("matches")
 
 counterpress_per_match = spark.sql("""
     SELECT 
