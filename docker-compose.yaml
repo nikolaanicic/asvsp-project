@@ -211,8 +211,57 @@ services:
     environment:
       KAFKA_BROKER_ID: 1
       KAFKA_ZOOKEEPER_CONNECT: zookeeper:2181
-      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://localhost:9092
+      KAFKA_LISTENERS: INTERNAL://0.0.0.0:29092,EXTERNAL://0.0.0.0:9092
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:29092,EXTERNAL://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    networks:
+      - ftb_network
+
+  stream-processor:
+    image: docker-airflow:latest
+    container_name: stream-processor
+    depends_on:
+      airflow:
+        condition: service_started
+      spark-master:
+        condition: service_started
+      kafka:
+        condition: service_started
+      mongodb:
+        condition: service_started
+      namenode:
+        condition: service_healthy
+    entrypoint: ["/bin/bash", "-lc"]
+    command:
+      - |
+        until python -c 'import socket; socket.create_connection(("spark-master", 7077), 2).close(); socket.create_connection(("kafka", 29092), 2).close(); socket.create_connection(("mongodb", 27017), 2).close()' >/dev/null 2>&1; do
+          echo "Waiting for Spark, Kafka, and MongoDB..."
+          sleep 5
+        done
+        exec /usr/local/spark/bin/spark-submit \
+          --master spark://spark-master:7077 \
+          --deploy-mode client \
+          --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.0.1 \
+          --conf spark.driver.bindAddress=0.0.0.0 \
+          /home/scripts/stream_processor.py
+    environment:
+      JAVA_HOME: /opt/java-8
+      SPARK_HOME: /usr/local/spark
+      PYSPARK_PYTHON: /usr/local/bin/python
+      PYSPARK_DRIVER_PYTHON: /usr/local/bin/python
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: football-events
+      MONGO_URI: mongodb://mongodb:27017
+      MONGO_DATABASE: statsbomb_live
+      CHECKPOINT_ROOT: hdfs://namenode:9000/stream-checkpoints
+      HIGH_SCORING_GOAL_THRESHOLD: "3"
+    volumes:
+      - ./spark/jobs:/home/scripts:ro
+      - ./spark/jars:/opt/spark/jars:ro
+    restart: unless-stopped
     networks:
       - ftb_network
 
@@ -220,9 +269,12 @@ services:
     build: ./kafka/producer
     container_name: kafka-producer
     depends_on:
-      - kafka
+      - stream-processor
     environment:
-      - FOOTBALL_API_KEY=${FOOTBALL_API_KEY}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TOPIC: football-events
+      EVENT_INTERVAL_MS: "500"
+      GAME_MINUTES_PER_SECOND: "1"
     restart: always
     networks:
       - ftb_network

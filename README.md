@@ -9,21 +9,21 @@
 This project implements a complete big data pipeline for analysing football data. It combines:
 
 - **Batch dataset:** [StatsBomb Open Data](https://github.com/statsbomb/open-data) – detailed event data for >300 MB of matches.
-- **Streaming dataset:** Live football scores from [api.football-data.org](https://www.football-data.org/) (free tier, polled every minute).
+- **Streaming dataset:** A simulated live football match, with events produced on a configurable millisecond cadence and published to Kafka.
 
 The data lake is organised into three zones on HDFS:
 - **Raw:** Original JSON files as ingested.
 - **Transformed:** Flattened Parquet files prepared once and reused by every batch query.
 - **Curated:** Results of analytical queries stored in MongoDB for fast access.
 
-Batch processing (10 complex queries using window functions) reads the persistent transformed Parquet data instead of parsing raw JSON on every run. Stream processing (5 transformations with joins and windowing) is implemented in Apache Spark. Apache Airflow orchestrates the batch jobs and streaming pipeline. Results are visualised in Metabase.
+Batch processing (10 complex queries using window functions) reads persistent transformed Parquet data instead of parsing raw JSON on every run. Apache Spark Structured Streaming consumes simulated match events from Kafka and writes live scores, rolling activity, and high-scoring alerts to MongoDB. Airflow orchestrates the batch jobs. Results are available through Mongo Express and Metabase.
 
 ## 🏛️ Architecture
 
 **Components:**
 - **HDFS** – Hadoop Distributed File System (data lake).
 - **Apache Spark** – batch and stream processing.
-- **Apache Kafka** – ingestion of live scores.
+- **Apache Kafka** – ingestion of simulated live match events.
 - **MongoDB** – storage of curated results.
 - **Apache Airflow** – workflow orchestration.
 - **Hue** – exploration of HDFS/Hive data.
@@ -47,21 +47,25 @@ Batch processing (10 complex queries using window functions) reads the persisten
 
 *All queries are implemented in `spark/jobs/batch_processor.py`.*
 
-## ⚡ Stream Processing – 5 Transformations
+## ⚡ Stream Processing – Live Queries
 
-1. **Live score enrichment:** Join live score stream with batch team data (from HDFS) to add team country, stadium, etc.
-2. **Rolling average of shots per team:** Tumbling window of 10 minutes, average shots.
-3. **Detect high‑scoring matches:** Alert when total goals in a match exceed 4 within a 5‑minute sliding window.
-4. **Team form indicator:** 30‑minute sliding window counting goals scored/conceded.
-5. **Join with batch player data:** For each goal event, attach player position from the lineups (batch).
+The `kafka-producer` container simulates a match and emits events to the `football-events` topic every 500 ms by default. Game time advances at one simulated minute per real second. Configure `EVENT_INTERVAL_MS` and `GAME_MINUTES_PER_SECOND` in Compose to change the pace.
 
-*Implementation in `spark/jobs/stream_processor.py`.*
+The always-on `stream-processor` container runs Spark Structured Streaming and writes these live queries into the `statsbomb_live` MongoDB database:
+
+1. **Live scoreboard:** Current home/away score and simulated match minute.
+2. **Team activity:** Event, shot, goal, and successful-pass counts in overlapping 10-second windows, advancing every 5 seconds.
+3. **High-scoring alerts:** Teams scoring at least three goals in a one-minute window, evaluated every 15 seconds.
+4. **Shot conversion:** Team goals divided by shots plus goals in overlapping two-minute windows, advancing every 30 seconds.
+5. **Team momentum:** A weighted activity score in overlapping 30-second windows, advancing every 10 seconds. Goals, shots, corners, successful passes, and successful tackles contribute; weights are an indicative proxy, not a calibrated football metric.
+6. **Player contribution:** Rolling two-minute counts of events, passes, successful passes, shots, goals, and successful tackles per player, plus pass completion rate and a weighted contribution score.
+
+View results in Mongo Express at `http://localhost:8083`, under `statsbomb_live` collections `live_scoreboard`, `live_team_activity`, `live_high_scoring_alerts`, `live_shot_conversion`, `live_team_momentum`, and `live_player_contribution`. Stream processing code is in `spark/jobs/stream_processor.py`.
 
 ## 🚀 How to Run
 
 ### Prerequisites
 - Docker and Docker Compose installed.
-- [API key](https://www.football-data.org/client/register) for football‑data.org (free).
 
 ### Steps
 
@@ -71,5 +75,7 @@ Batch processing (10 complex queries using window functions) reads the persisten
    docker compose up --build
    ```
    Compose starts the services and builds the Airflow image if needed. The `statsbomb-loader` service uploads the source data to HDFS once. Airflow then automatically prepares the Parquet datasets under `/transformed/statsbomb`; this initial preparation can take a while. Wait for the `prepare_statsbomb_batch_lake` DAG to succeed in Airflow at `http://localhost:8282` before triggering any batch query DAGs.
+
+   Live-event simulation and processing start automatically with Compose. Check their logs with `docker compose logs -f kafka-producer stream-processor`; the Spark UI is at `http://localhost:8080`.
 
    The loader checks the HDFS file counts against the local datasets before uploading and skips files that are already present; readiness markers let both stages skip repeat work. To reload changed source files, remove `/raw/statsbomb/_RAW_READY` and `/transformed/statsbomb/_READY` in HDFS, restart the `statsbomb-loader` service, and trigger the preparation DAG again in Airflow.
